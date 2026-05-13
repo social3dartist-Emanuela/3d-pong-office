@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Pong - Office Edition</title>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: Arial, sans-serif; background-color: #000; }
+        #info { position: absolute; top: 10px; width: 100%; text-align: center; color: white; pointer-events: none; z-index: 100; text-shadow: 1px 1px 2px black; }
+        #score { position: absolute; top: 40px; width: 100%; text-align: center; color: white; font-size: 32px; pointer-events: none; z-index: 100; text-shadow: 2px 2px 4px black; }
+        canvas { display: block; }
+    </style>
+</head>
+<body>
+    <div id="info">3D Pong - Use Arrow Keys or Move Mouse to play</div>
+    <div id="score">0 - 0</div>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        // Game configuration
+        const PADDLE_WIDTH = 2.5, PADDLE_HEIGHT = 0.6, PADDLE_DEPTH = 0.3;
+        const TABLE_WIDTH = 12, TABLE_HEIGHT = 0.3, TABLE_DEPTH = 22;
+        const BALL_SIZE = 0.35;
+        
+        let scorePlayer = 0, scoreAI = 0;
+        
+        // Scene, Camera, Renderer
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x1a1a1a);
+        scene.fog = new THREE.Fog(0x1a1a1a, 10, 50);
+
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        document.body.appendChild(renderer.domElement);
+
+        // Lighting
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.3);
+        scene.add(ambientLight);
+        
+        const spotLight = new THREE.SpotLight(0xffffff, 0.8);
+        spotLight.position.set(0, 15, 5);
+        spotLight.castShadow = true;
+        spotLight.shadow.mapSize.width = 1024;
+        spotLight.shadow.mapSize.height = 1024;
+        scene.add(spotLight);
+
+        const pointLight = new THREE.PointLight(0x44aaff, 0.5);
+        pointLight.position.set(0, 5, -10);
+        scene.add(pointLight);
+
+        // Room (Office)
+        const roomGeo = new THREE.BoxGeometry(40, 20, 50);
+        const roomMat = new THREE.MeshStandardMaterial({ color: 0x333333, side: THREE.BackSide });
+        const room = new THREE.Mesh(roomGeo, roomMat);
+        scene.add(room);
+
+        // Floor
+        const floorGeo = new THREE.PlaneGeometry(40, 50);
+        const floorMat = new THREE.MeshStandardMaterial({ color: 0x222222 });
+        const floor = new THREE.Mesh(floorGeo, floorMat);
+        floor.rotation.x = -Math.PI / 2;
+        floor.position.y = -2.1;
+        floor.receiveShadow = true;
+        scene.add(floor);
+
+        // Table
+        const tableGroup = new THREE.Group();
+        
+        const tableTopGeo = new THREE.BoxGeometry(TABLE_WIDTH, TABLE_HEIGHT, TABLE_DEPTH);
+        const tableTopMat = new THREE.MeshStandardMaterial({ color: 0x5d4037, roughness: 0.6 });
+        const tableTop = new THREE.Mesh(tableTopGeo, tableTopMat);
+        tableTop.receiveShadow = true;
+        tableTop.castShadow = true;
+        tableGroup.add(tableTop);
+
+        // Table Legs
+        const legGeo = new THREE.BoxGeometry(0.5, 2, 0.5);
+        const legPositions = [
+            [TABLE_WIDTH/2 - 0.5, -1.1, TABLE_DEPTH/2 - 0.5],
+            [-TABLE_WIDTH/2 + 0.5, -1.1, TABLE_DEPTH/2 - 0.5],
+            [TABLE_WIDTH/2 - 0.5, -1.1, -TABLE_DEPTH/2 + 0.5],
+            [-TABLE_WIDTH/2 + 0.5, -1.1, -TABLE_DEPTH/2 + 0.5]
+        ];
+        legPositions.forEach(pos => {
+            const leg = new THREE.Mesh(legGeo, tableTopMat);
+            leg.position.set(...pos);
+            leg.castShadow = true;
+            tableGroup.add(leg);
+        });
+        scene.add(tableGroup);
+
+        // Text "social3dartist" on table using Canvas
+        const canvas = document.createElement('canvas');
+        canvas.width = 512;
+        canvas.height = 128;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = 'rgba(0,0,0,0)'; // Transparent background
+        ctx.clearRect(0, 0, 512, 128);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+        ctx.font = 'bold 60px "Segoe UI", Tahoma, Geneva, Verdana, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('social3dartist', 256, 64);
+        
+        const textTex = new THREE.CanvasTexture(canvas);
+        const textGeo = new THREE.PlaneGeometry(6, 1.5);
+        const textMat = new THREE.MeshStandardMaterial({ map: textTex, transparent: true, opacity: 0.8 });
+        const textMesh = new THREE.Mesh(textGeo, textMat);
+        textMesh.rotation.x = -Math.PI / 2;
+        textMesh.position.y = TABLE_HEIGHT/2 + 0.01;
+        textMesh.position.z = 0;
+        scene.add(textMesh);
+
+        // Ball
+        const ballGeo = new THREE.SphereGeometry(BALL_SIZE, 32, 32);
+        const ballMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x444444 });
+        const ball = new THREE.Mesh(ballGeo, ballMat);
+        ball.castShadow = true;
+        ball.position.y = BALL_SIZE + TABLE_HEIGHT/2;
+        scene.add(ball);
+
+        // Paddles
+        const paddleGeo = new THREE.BoxGeometry(PADDLE_WIDTH, PADDLE_HEIGHT, PADDLE_DEPTH);
+        
+        const playerPaddle = new THREE.Mesh(paddleGeo, new THREE.MeshStandardMaterial({ color: 0x4caf50 }));
+        playerPaddle.position.set(0, PADDLE_HEIGHT/2 + TABLE_HEIGHT/2, TABLE_DEPTH/2 - 0.5);
+        playerPaddle.castShadow = true;
+        scene.add(playerPaddle);
+
+        const aiPaddle = new THREE.Mesh(paddleGeo, new THREE.MeshStandardMaterial({ color: 0xf44336 }));
+        aiPaddle.position.set(0, PADDLE_HEIGHT/2 + TABLE_HEIGHT/2, -TABLE_DEPTH/2 + 0.5);
+        aiPaddle.castShadow = true;
+        scene.add(aiPaddle);
+
+        // Controls
+        camera.position.set(0, 12, 18);
+        camera.lookAt(0, 0, 0);
+
+        let ballVelX = 0.12, ballVelZ = 0.18;
+        let speedMultiplier = 1.0;
+        
+        // Input
+        let mouseX = 0;
+        window.addEventListener('mousemove', (e) => {
+            mouseX = (e.clientX / window.innerWidth) * 2 - 1;
+        });
+
+        const keys = {};
+        window.addEventListener('keydown', (e) => keys[e.key] = true);
+        window.addEventListener('keyup', (e) => keys[e.key] = false);
+
+        function resetBall() {
+            ball.position.set(0, BALL_SIZE + TABLE_HEIGHT/2, 0);
+            speedMultiplier = 1.0;
+            ballVelZ = (Math.random() > 0.5 ? 1 : -1) * 0.18;
+            ballVelX = (Math.random() - 0.5) * 0.25;
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Player movement
+            let targetX = playerPaddle.position.x;
+            if (keys['ArrowLeft']) targetX -= 0.3;
+            if (keys['ArrowRight']) targetX += 0.3;
+            
+            // Mouse following
+            if (Math.abs(mouseX) > 0.05) {
+                targetX += mouseX * 0.6;
+            }
+            
+            playerPaddle.position.x = THREE.MathUtils.lerp(playerPaddle.position.x, targetX, 0.2);
+            playerPaddle.position.x = Math.max(Math.min(playerPaddle.position.x, TABLE_WIDTH/2 - PADDLE_WIDTH/2), -TABLE_WIDTH/2 + PADDLE_WIDTH/2);
+
+            // AI movement
+            const aiSpeed = 0.12 * speedMultiplier;
+            const aiTargetX = ball.position.x;
+            aiPaddle.position.x = THREE.MathUtils.lerp(aiPaddle.position.x, aiTargetX, 0.15);
+            aiPaddle.position.x = Math.max(Math.min(aiPaddle.position.x, TABLE_WIDTH/2 - PADDLE_WIDTH/2), -TABLE_WIDTH/2 + PADDLE_WIDTH/2);
+
+            // Ball movement
+            ball.position.x += ballVelX * speedMultiplier;
+            ball.position.z += ballVelZ * speedMultiplier;
+
+            // Wall collisions
+            if (Math.abs(ball.position.x) > TABLE_WIDTH/2 - BALL_SIZE) {
+                ballVelX *= -1;
+                ball.position.x = Math.sign(ball.position.x) * (TABLE_WIDTH/2 - BALL_SIZE);
+            }
+
+            // Paddle collisions
+            // Player paddle
+            if (ball.position.z > TABLE_DEPTH/2 - 0.8 && 
+                ball.position.z < TABLE_DEPTH/2 - 0.2 &&
+                Math.abs(ball.position.x - playerPaddle.position.x) < PADDLE_WIDTH/2 + BALL_SIZE) {
+                ballVelZ = -Math.abs(ballVelZ);
+                ballVelX += (ball.position.x - playerPaddle.position.x) * 0.3;
+                speedMultiplier += 0.02;
+                ball.position.z = TABLE_DEPTH/2 - 0.8;
+            }
+
+            // AI paddle
+            if (ball.position.z < -TABLE_DEPTH/2 + 0.8 && 
+                ball.position.z > -TABLE_DEPTH/2 + 0.2 &&
+                Math.abs(ball.position.x - aiPaddle.position.x) < PADDLE_WIDTH/2 + BALL_SIZE) {
+                ballVelZ = Math.abs(ballVelZ);
+                ballVelX += (ball.position.x - aiPaddle.position.x) * 0.3;
+                speedMultiplier += 0.02;
+                ball.position.z = -TABLE_DEPTH/2 + 0.8;
+            }
+
+            // Scoring
+            if (ball.position.z > TABLE_DEPTH/2 + 2) {
+                scoreAI++;
+                document.getElementById('score').innerText = `${scorePlayer} - ${scoreAI}`;
+                resetBall();
+            }
+            if (ball.position.z < -TABLE_DEPTH/2 - 2) {
+                scorePlayer++;
+                document.getElementById('score').innerText = `${scorePlayer} - ${scoreAI}`;
+                resetBall();
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        animate();
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
